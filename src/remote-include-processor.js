@@ -165,6 +165,28 @@ function applyLineFiltering (contents, linesToInclude) {
     return [lines, startLineNum || 1]
 }
 
+// An included Unix manual under an existing Antora page title is a section.
+// Its header would otherwise be rendered and indexed as an ordinary paragraph.
+function embeddedManpage (doc, target, contents) {
+  if (!target.endsWith('.adoc') || !doc.hasAttribute('site-gen-antora') || !doc.hasAttribute('doctitle')) return
+  const lines = contents.split(NEWLINE_RX)
+  const title = /^= (feelpp_[\w-]+)\([1-9]\)$/.exec(lines[1])
+  if (!title || !lines[0].startsWith(':feelpp:') || lines[3] !== ':manmanual: ' + title[1]) return
+  if (!/^:man-linkstyle: /.test(lines[4])) return
+  const end = /^v\d[\w.-]*:\s*$/.test(lines[5]) ? 6 : 5
+  if (lines[end] !== '' || !lines[2].trim()) return
+
+  const authors = lines[2].split(/;\s+/).map(author => {
+    // Preserve profile links as AsciiDoc. Some older bylines have a stray closing bracket.
+    const profile = author.replace(/ <(https:\/\/github\.com\/[\w-]+\[@[\w-]+\])>$/, ' $1')
+    return '* ' + (profile.includes('<') ? profile : profile.replace(/>$/, ''))
+  })
+  // A synopsis may use {manmanual} inside a literal block, which has no
+  // attribute substitution. Resolve this name only inside the included page.
+  const body = lines.slice(end).join('\n').replace(/(?<!\\)\{manmanual\}/g, title[1])
+  return [lines[0], '', lines[1], '', '[unstyled.manpage-authors]', ...authors, body].join('\n')
+}
+
 module.exports.register = function register(registry) {
   registry.includeProcessor(function () {
         this.$option('position', '>>')
@@ -177,6 +199,13 @@ module.exports.register = function register(registry) {
             const lines = getLines(attrs)
             if (tags) [includeContents, startLineNum] = applyTagFiltering(includeContents, tags)
             else if (lines) [includeContents, startLineNum] = applyLineFiltering(includeContents, lines)
+            else if (!('tag' in attrs || 'tags' in attrs || 'lines' in attrs)) {
+                const embedded = embeddedManpage(doc, target, contents)
+                if (embedded) {
+                    includeContents = embedded
+                    attrs = { leveloffset: '+1', ...attrs }
+                }
+            }
             reader.pushInclude(includeContents, target, target, startLineNum, attrs)
             // reader.pushInclude(contents, target, target, 1, attrs)
         })
